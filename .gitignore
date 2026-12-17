@@ -46,3 +46,9 @@ next-env.d.ts
 !automation/.env.example
 automation/.env
 automation/n8n_data/
+
+# personal notes and local agent tooling (not part of the deliverable)
+/INSTRUCCIONES_TAKE_HOME.md
+/.claude/
+/.agents/
+/skills-lock.json

@@ -1,0 +1,175 @@
+{
+  "id": "q9DNVZ8Er2lGqizk",
+  "name": "lendloop-loan-events",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lendloop-loan-events",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "id": "a0000000-0000-4000-8000-000000000001",
+      "name": "Loan event webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -520,
+        0
+      ],
+      "webhookId": "a0000000-0000-4000-8000-0000000000aa"
+    },
+    {
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\nconst secret = $env.LENDLOOP_TO_N8N_SECRET;\nconst item = $input.first();\nconst headers = {};\nfor (const [k, v] of Object.entries(item.json.headers || {})) headers[k.toLowerCase()] = v;\nconst timestamp = String(headers['x-lendloop-timestamp'] || '');\nconst received = String(headers['x-lendloop-signature'] || '');\n\nfunction reject(error) {\n  return [{ json: { valid: false, error } }];\n}\n\nif (!secret) return reject('integration not configured');\n\nconst rawBuffer = await this.helpers.getBinaryDataBuffer(0, 'data');\nconst raw = rawBuffer.toString('utf8');\nconst ts = Number(timestamp);\nif (!Number.isFinite(ts) || Math.abs(Date.now() - ts) > 5 * 60 * 1000) {\n  return reject('stale or invalid timestamp');\n}\n\nconst expected = 'sha256=' + crypto.createHmac('sha256', secret).update(`${timestamp}.${raw}`).digest('hex');\nconst a = Buffer.from(expected);\nconst b = Buffer.from(received);\nif (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return reject('invalid signature');\n\nlet payload;\ntry {\n  payload = JSON.parse(raw);\n} catch {\n  return reject('invalid JSON');\n}\nif (\n  !payload ||\n  typeof payload !== 'object' ||\n  typeof payload.eventId !== 'string' ||\n  typeof payload.event !== 'string' ||\n  !payload.loan ||\n  typeof payload.loan.toolName !== 'string' ||\n  !payload.recipient ||\n  typeof payload.recipient.name !== 'string' ||\n  typeof payload.recipient.email !== 'string'\n) {\n  return reject('invalid payload');\n}\n\nconst staticData = $getWorkflowStaticData('global');\nconst seen = staticData.seenEvents || {};\nconst duplicate = Object.prototype.hasOwnProperty.call(seen, payload.eventId);\nreturn [{ json: { valid: true, duplicate, payload } }];"
+      },
+      "id": "a0000000-0000-4000-8000-000000000002",
+      "name": "Verify signature",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -280,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "signature-valid",
+              "leftValue": "={{ $json.valid ? 'yes' : 'no' }}",
+              "rightValue": "yes",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a0000000-0000-4000-8000-000000000003",
+      "name": "Valid signature?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -40,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\nconst { payload, duplicate } = item;\nif (duplicate) {\n  console.log(`[LendLoop] Duplicate event ignored: ${payload.eventId}`);\n  return [{ json: { eventId: payload.eventId, duplicate: true } }];\n}\n\nconst loan = payload.loan;\nconst recipient = payload.recipient;\nconst messages = {\n  'loan.requested': `New request for \"${loan.toolName}\" from ${loan.startDate} to ${loan.endDate}.`,\n  'loan.approved': `Your request for \"${loan.toolName}\" (${loan.startDate} to ${loan.endDate}) was approved.`,\n  'loan.declined': `Your request for \"${loan.toolName}\" (${loan.startDate} to ${loan.endDate}) was declined.`,\n  'loan.returned': `\"${loan.toolName}\" was marked as returned. Thanks!`,\n};\nconst text = messages[payload.event] || `Update for \"${loan.toolName}\": ${loan.status}.`;\nconsole.log(`[LendLoop] Notification to ${recipient.name} <${recipient.email}>: ${text} (event ${payload.eventId})`);\n\nconst staticData = $getWorkflowStaticData('global');\nconst seen = staticData.seenEvents || {};\nseen[payload.eventId] = Date.now();\nconst cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000;\nfor (const [key, at] of Object.entries(seen)) {\n  if (typeof at !== 'number' || at < cutoff) delete seen[key];\n}\nconst keys = Object.keys(seen);\nif (keys.length > 500) {\n  keys.sort((a, b) => seen[a] - seen[b]);\n  for (const key of keys.slice(0, keys.length - 500)) delete seen[key];\n}\nstaticData.seenEvents = seen;\n\nreturn [{ json: { eventId: payload.eventId, event: payload.event, status: loan.status, toolName: loan.toolName, startDate: loan.startDate, endDate: loan.endDate, recipient: { name: recipient.name, email: recipient.email }, message: text, channel: 'simulated-log' } }];"
+      },
+      "id": "a0000000-0000-4000-8000-000000000004",
+      "name": "Notify recipient (simulated)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        -100
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true }) }}",
+        "options": {}
+      },
+      "id": "a0000000-0000-4000-8000-000000000005",
+      "name": "Respond 200",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        480,
+        -100
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ error: $json.error || 'unauthorized' }) }}",
+        "options": {
+          "responseCode": 401
+        }
+      },
+      "id": "a0000000-0000-4000-8000-000000000006",
+      "name": "Respond 401",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        220,
+        140
+      ]
+    }
+  ],
+  "connections": {
+    "Loan event webhook": {
+      "main": [
+        [
+          {
+            "node": "Verify signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify signature": {
+      "main": [
+        [
+          {
+            "node": "Valid signature?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid signature?": {
+      "main": [
+        [
+          {
+            "node": "Notify recipient (simulated)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 401",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notify recipient (simulated)": {
+      "main": [
+        [
+          {
+            "node": "Respond 200",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "rKD71gM3O4ksP491"
+  },
+  "pinData": {}
+}

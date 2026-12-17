@@ -1,0 +1,48 @@
+services:
+  n8n:
+    image: n8nio/n8n:3.6.5
+    restart: unless-stopped
+    ports:
+      # Editor and API are reachable from this machine only.
+      - "127.0.0.1:5678:5678"
+    env_file:
+      - .env
+    environment:
+      N8N_HOST: localhost
+      N8N_PORT: 5678
+      N8N_PROTOCOL: http
+      # Public URL n8n uses to build webhook URLs (the Cloudflare tunnel).
+      WEBHOOK_URL: ${N8N_PUBLIC_URL:-http://localhost:5678}
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY}
+      # The Code nodes read secrets from $env and use Node's crypto for HMAC.
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"
+      NODE_FUNCTION_ALLOW_BUILTIN: crypto
+      GENERIC_TIMEZONE: UTC
+      TZ: UTC
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      N8N_SECURE_COOKIE: "false"
+    volumes:
+      - n8n_data:/home/node/.n8n
+      - ./workflows:/workflows:ro
+
+  # Allowlist proxy: forwards only POST /webhook/lendloop-loan-events to n8n.
+  proxy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+    depends_on:
+      - n8n
+
+  cloudflared:
+    # Intentionally left on :latest because a specific release tag could not
+    # be verified. Pin to a tested tag before using this outside a demo.
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    # The tunnel points at the proxy, never directly at n8n.
+    command: tunnel --no-autoupdate --url http://proxy:8080
+    depends_on:
+      - proxy
+
+volumes:
+  n8n_data:

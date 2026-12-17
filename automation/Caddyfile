@@ -1,0 +1,21 @@
+{
+	admin off
+	auto_https off
+}
+
+# Only this single webhook is reachable through the public tunnel.
+# The n8n editor, REST API and every other path stay on 127.0.0.1:5678.
+:8080 {
+	@loan_events {
+		method POST
+		path /webhook/lendloop-loan-events
+	}
+
+	handle @loan_events {
+		reverse_proxy n8n:5678
+	}
+
+	handle {
+		respond "Not found" 404
+	}
+}

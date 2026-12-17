@@ -1,0 +1,118 @@
+{
+  "id": "rKD71gM3O4ksP491",
+  "name": "lendloop-error-handler",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "e0000000-0000-4000-8000-000000000001",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        -460,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\nconst secret = $env.N8N_TO_LENDLOOP_SECRET;\nif (!secret) throw new Error('N8N_TO_LENDLOOP_SECRET is not configured');\n\nconst trigger = $input.first().json || {};\nconst execution = trigger.execution || {};\nconst workflow = trigger.workflow || {};\nconst workflowName = String(workflow.name || 'unknown-workflow');\nconst executionId = String(execution.id ?? 'unknown');\nconst lastNode = execution.lastNodeExecuted || 'unknown node';\nconst rawMessage = execution.error?.message || 'unknown error';\nconst message = `${lastNode}: ${rawMessage}`.slice(0, 300);\n\nconst body = JSON.stringify({ workflow: workflowName, executionId, message });\nconst timestamp = String(Date.now());\nconst path = '/api/automation-failure';\nconst signature = crypto\n  .createHmac('sha256', secret)\n  .update(`${timestamp}.POST.${path}.${body}`)\n  .digest('hex');\n\nreturn [{ json: { body, timestamp, signature: `sha256=${signature}`, workflowName, executionId, message } }];"
+      },
+      "id": "e0000000-0000-4000-8000-000000000002",
+      "name": "Sign failure report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.CONVEX_SITE_URL }}/api/automation-failure",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-lendloop-timestamp",
+              "value": "={{ $json.timestamp }}"
+            },
+            {
+              "name": "x-lendloop-signature",
+              "value": "={{ $json.signature }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.body }}",
+        "options": {}
+      },
+      "id": "e0000000-0000-4000-8000-000000000003",
+      "name": "Report failure to Convex",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        20,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "const report = $('Sign failure report').first().json;\nconst line = `[LendLoop] Workflow failure: ${report.workflowName} (execution ${report.executionId}) - ${report.message}`;\nconsole.error(line);\nreturn [{ json: { alerted: true, workflow: report.workflowName, executionId: report.executionId, message: report.message, channel: 'simulated-log' } }];"
+      },
+      "id": "e0000000-0000-4000-8000-000000000004",
+      "name": "Alert operator (simulated)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Sign failure report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign failure report": {
+      "main": [
+        [
+          {
+            "node": "Report failure to Convex",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Report failure to Convex": {
+      "main": [
+        [
+          {
+            "node": "Alert operator (simulated)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}
