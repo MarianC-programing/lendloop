@@ -229,6 +229,8 @@ npm run lint
 npm run build
 ```
 
+The same checks run in GitHub Actions (`.github/workflows/ci.yml`) on every push to `main` and every pull request. CI uses placeholder public Clerk/Convex values for the build because `next build` prerenders without contacting either service.
+
 ## n8n integration design
 
 ### Convex → n8n: loan event notifications (`lendloop-loan-events`)
